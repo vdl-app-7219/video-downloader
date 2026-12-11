@@ -542,20 +542,21 @@
       state.file = null; state.fileFailed = true;
       try { console.warn('[prefetch] reason=' + ((e && e.message) || 'unknown')); } catch(_){}
     })
-      .then(function(){ state.fileLoading = false; if(isIOS) setSaveBtn(); });
+      .then(function(){ state.fileLoading = false; setSaveBtn(); });
   }
 
   // iOS: show the video inline (big, centred) with a clear long-press instruction.
   function setSaveBtn(){
     var b = $('shareBtn');
     if(!b) return;
-    var ready = !!(state.file || state.ready);
-    b.disabled = false;
-    b.style.opacity = '';
-    b.querySelector('span').textContent = 'تحميل';
+    var ready = !!state.file;
+    b.style.opacity = ready ? '' : '.55';
+    b.querySelector('span').textContent = ready ? 'تحميل' : 'بنجزّ الملف…';
+    if(isIOS && shareOk()) b.disabled = !ready;      // iOS: no tap until the file is ready
+    else b.disabled = false;
     show(b, true);
     var so = $('shareOpt');
-    if(so) show(so, !!(state.file && navigator.share && navigator.canShare && navigator.canShare({files:[state.file]})));
+    if(so) show(so, false);
   }
 
   function showInline(msg){
@@ -632,19 +633,20 @@
   }
 
   function shareNow(){
-    if(!(state.file && navigator.share && navigator.canShare && navigator.canShare({files:[state.file]}))){
-      showInline('المشاركة مش متاحة على المتصفح ده. دوس مطول على الفيديو واختار «حفظ في الصورة».');
+    if(state.file && navigator.share && navigator.canShare && navigator.canShare({files:[state.file]})){
+      var pr = navigator.share({files:[state.file]});
+      if(pr && pr.catch) pr.catch(function(e2){
+        if(e2 && e2.name === 'AbortError') return;
+        shareErrLine(e2);
+        showInline('دوس مطول على الفيديو تحت واختار «حفظ في الصورة».');
+      });
       return true;
     }
-    var pr = navigator.share({files:[state.file]});
-    if(pr && pr.catch) pr.catch(function(e2){
-      if(e2 && e2.name === 'AbortError') return;
-      shareErrLine(e2);
-    });
-    return true;
+    return false;
   }
 
   function primarySave(){
+    if(shareNow()) return;                 // iOS: share sheet straight from this tap
     if(state.job && !isIOS){
       var u = fileUrl(state.job) + (fileUrl(state.job).indexOf('?')>=0?'&':'?') + 'dl=1';
       try { var a=document.createElement('a'); a.href=u; a.rel='noopener'; document.body.appendChild(a); a.click(); a.remove(); return; }
