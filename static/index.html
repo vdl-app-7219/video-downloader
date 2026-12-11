@@ -847,6 +847,7 @@
       if(r.status===401){ PIN=''; $('pinErr').textContent='الكود غلط، جرب تاني.'; $('pinErr').style.display='block'; return; }
       try { localStorage.setItem('vdl_pin', PIN); } catch(e){}
       gate(false);
+      setTimeout(maybeAutoStart, 120);
     }).catch(function(){ $('pinErr').textContent='مش قادر أوصل، جرب تاني.'; $('pinErr').style.display='block'; });
   }
   $('pinBtn').onclick = pinSubmit;
