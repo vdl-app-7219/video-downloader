@@ -521,6 +521,7 @@
 
   // iOS: show the video inline (big, centred) with a clear long-press instruction.
   function showInline(msg){
+    show($('result'), false);          // one save button only: no duplicate CTA
     show($('done'), true);
     var pv = $('preview');
     if(state.job) pv.src = fileUrl(state.job);
