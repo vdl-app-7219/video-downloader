@@ -371,6 +371,7 @@
   function reset(){
     err(''); show($('result'),false); show($('progress'),false); show($('done'),false); show($('prep'),false);
     var g=$('grid'); if(g){ show(g,false); g.innerHTML=''; }
+    show(fetchBtn, true);
     state.info=null; state.job=null; state.file=null; state.ready=false; state.showProgress=false;
     if(state.timer){ clearInterval(state.timer); state.timer=null; }
   }
@@ -509,9 +510,9 @@
       var opts = {credentials:'same-origin'};
       if(useHeaderPin && PIN) opts.headers = {'X-Pin': PIN};
       return fetch(url, opts).then(function(r){
-        if(!r.ok) throw new Error('http ' + r.status);
+        if(!r.ok) throw new Error('http_' + r.status);
         var ct = (r.headers.get('content-type') || '').toLowerCase();
-        if(ct.indexOf('text/') === 0 || ct.indexOf('json') >= 0) throw new Error('not a media response');
+        if(ct.indexOf('text/') === 0 || ct.indexOf('json') >= 0) throw new Error('not_media:' + ct.split(';')[0]);
         return r.blob();
       });
     }
@@ -522,8 +523,8 @@
       });
     }
     function accept(b, tag){
-      if(!b || !b.size) throw new Error('empty body');
-      if(tag !== 'ftyp') throw new Error('not an mp4 (tag ' + tag + ')');
+      if(!b || !b.size) throw new Error('empty_body');
+      if(tag !== 'ftyp') throw new Error('not_ftyp:' + tag);
       var nm = (filename || $('fname').textContent || 'video.mp4').replace(/[\\/:*?"<>|]/g, '_').trim();
       if(!/\.(mp4|mov|m4v)$/i.test(nm)) nm = (nm || 'video') + '.mp4';
       var t = /^video\//i.test(b.type || '') ? b.type : 'video/mp4';
@@ -534,7 +535,10 @@
         if(tag === 'ftyp') return accept(b, tag);
         return grab(true).then(function(b2){ return firstTag(b2).then(function(t2){ accept(b2, t2); }); });
       });
-    }).catch(function(){ state.file = null; state.fileFailed = true; })
+    }).catch(function(e){
+      state.file = null; state.fileFailed = true;
+      try { console.warn('[prefetch] reason=' + ((e && e.message) || 'unknown')); } catch(_){}
+    })
       .then(function(){ state.fileLoading = false; if(isIOS) setSaveBtn(); });
   }
 
@@ -551,6 +555,7 @@
 
   function showInline(msg){
     show($('result'), false);          // one save button only: no duplicate CTA
+    show(fetchBtn, false);
     show($('done'), true);
     var pv = $('preview');
     if(state.job) pv.src = fileUrl(state.job);
@@ -563,7 +568,7 @@
   }
 
   function renderDone(r, url){
-    show($('progress'),false); show($('result'),false);
+    show($('progress'),false); show($('result'),false); show(fetchBtn,false);
     $('fname').textContent = (r.filename||'');
     $('fsize').textContent = r.size ? ('الحجم: ' + r.size) : '';
     var grid = $('grid');
