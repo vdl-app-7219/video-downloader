@@ -423,6 +423,7 @@
       box.appendChild(d);
     });
     show($('result'),true);
+    show(fetchBtn, false);            // the quality screen carries one button: تحميل
     show($('progress'),false); show($('done'),false);
     $('result').scrollIntoView({behavior:'smooth', block:'nearest'});
     startJob(info.url, state.quality, true);   // prefetch the default quality in the background
