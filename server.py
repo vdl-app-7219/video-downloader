@@ -412,17 +412,24 @@ def _esc(t):
 
 
 def contact_html():
-    """Contact line built from env vars. Empty when nothing is configured."""
-    parts = []
+    """Two contact lines built from env vars. Empty when nothing is configured."""
+    lines = []
     if CONTACT_PHONE:
-        tel = re.sub(r"[^0-9+]", "", CONTACT_PHONE)
-        parts.append('<a href="tel:%s" dir="ltr">%s</a>' % (_esc(tel), _esc(CONTACT_PHONE)))
+        wa = re.sub(r"\D", "", CONTACT_PHONE)
+        if wa.startswith("00"):
+            wa = wa[2:]
+        lines.append(
+            '<div class="cline"><span class="lbl">واتساب</span>'
+            '<a href="https://wa.me/%s" dir="ltr" target="_blank" rel="noopener noreferrer">%s</a></div>'
+            % (_esc(wa), _esc(CONTACT_PHONE)))
     if CONTACT_FB:
         u = CONTACT_FB if re.match(r"^https?://", CONTACT_FB) else "https://" + CONTACT_FB
-        parts.append('<a href="%s" target="_blank" rel="noopener noreferrer">فيسبوك</a>' % _esc(u))
-    if not parts:
+        lines.append(
+            '<div class="cline"><a href="%s" target="_blank" rel="noopener noreferrer">فيسبوك</a></div>'
+            % _esc(u))
+    if not lines:
         return ""
-    return '<div class="contact">' + '<span class="sep">·</span>'.join(parts) + "</div>"
+    return '<div class="contact">' + "".join(lines) + "</div>"
 
 
 # ---------------------------------------------------------------- jobs
