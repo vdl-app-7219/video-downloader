@@ -1,0 +1,9 @@
+services:
+  - type: web
+    name: video-downloader
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    envVars:
+      - key: MAX_CONCURRENT
+        value: "1"

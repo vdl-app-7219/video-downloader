@@ -1,0 +1,6 @@
+bin/
+runtime/
+__pycache__/
+*.zip
+cookies.txt
+downloads/
