@@ -488,6 +488,8 @@
         show($('prep'),false);
         var url = fileUrl(state.job);
         prefetch(url, r.filename);
+        addHistory({job: state.job, title: r.filename, site: (state.info && state.info.site) || '',
+                    size: r.size, count: r.count||1, when: new Date().toLocaleString('ar-EG')});
         if(state.showProgress){ renderDone(r, url); }
         else {
           dlBtn.querySelector('.lbl').textContent = shareOk() ? 'احفظ في المعرض' : 'تنزيل الملف';
