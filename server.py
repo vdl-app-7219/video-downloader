@@ -86,8 +86,8 @@ FFMPEG_DIR = find_ffmpeg_dir()
 PROXY_PORT = 0
 
 
-def base_args():
-    a = ["--no-playlist", "--no-warnings", "--newline", "--no-check-formats",
+def base_args(playlist=False):
+    a = ([] if playlist else ["--no-playlist"]) + ["--no-warnings", "--newline", "--no-check-formats",
          "--socket-timeout", "20", "--retries", "5", "--fragment-retries", "10",
          "--concurrent-fragments", "4", "--geo-bypass"]
     if FFMPEG_DIR:
@@ -329,7 +329,11 @@ def run_info(url):
     except Exception:
         raise JobError("مش قادر أقرأ بيانات الفيديو من الموقع ده.")
     if info.get("_type") == "playlist" and info.get("entries"):
-        info = info["entries"][0] or {}
+        entries = [e for e in info["entries"] if e]
+        if len(entries) > 1:
+            return {"_carousel": True, "entries": entries,
+                    "title": info.get("title") or "", "count": len(entries)}
+        info = entries[0] if entries else {}
     return info
 
 
@@ -430,6 +434,7 @@ def new_job(url, key, title):
     os.makedirs(d, exist_ok=True)
     sel, audio_fmt = selector_for(key)
     job = {"id": jid, "url": url, "key": key, "dir": d, "status": "queued",
+           "carousel": (key == "carousel"), "files": [],
            "percent": 0.0, "speed": "", "eta": "", "stage": 1,
            "stages": 2 if "+" in sel else 1, "title": title, "filename": "",
            "path": "", "size": 0, "error": "", "log": [], "created": time.time(),
@@ -454,10 +459,50 @@ def _log(job, line):
 PROG = re.compile(r"\[download\]\s+(\d+(?:\.\d+)?)%\s+of\s+~?\s*([\d.]+\s*\w+)(?:\s+at\s+([^\s]+))?(?:\s+ETA\s+([\d:]+))?")
 
 
+def _run_carousel(job, cmd):
+    _upd(job, status="running")
+    try:
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             creationflags=(0x08000000 if IS_WIN else 0))
+    except Exception as e:
+        _upd(job, status="error", error="مش قادر أشغّل محرّك التحميل: %s" % e)
+        return
+    _upd(job, proc=p)
+    tail = []
+    n_done = 0
+    for raw in p.stdout:
+        line = raw.decode("utf-8", "replace").rstrip()
+        if not line:
+            continue
+        tail.append(line)
+        if len(tail) > 40:
+            del tail[0]
+        _log(job, line)
+        if "[download] Destination:" in line or "has already been downloaded" in line:
+            n_done += 1
+            _upd(job, percent=min(95.0, 10.0 + n_done * 12.0))
+    p.wait()
+    files = [f for f in glob.glob(os.path.join(job["dir"], "*"))
+             if os.path.isfile(f) and not f.endswith((".part", ".ytdl", ".temp"))]
+    files.sort(key=lambda f: os.path.basename(f))
+    if not files:
+        _upd(job, status="error", error=arabic_error("\n".join(tail)))
+        return
+    _upd(job, status="done", percent=100.0, speed="", eta="", files=files,
+         path=files[0], filename=os.path.basename(files[0]),
+         size=sum(os.path.getsize(f) for f in files))
+
+
 def worker(job):
     url = job["url"]
     sel, audio_fmt = selector_for(job["key"])
     outtmpl = os.path.join(job["dir"], "%(title).90B [%(id)s].%(ext)s")
+    if job.get("carousel"):
+        outtmpl = os.path.join(job["dir"], "%(playlist_index)02d-%(id)s.%(ext)s")
+        cmd = YTDLP + base_args(playlist=True) + ["-o", outtmpl, "--progress", "--ignore-errors",
+                                                  "--max-filesize", str(MAX_FILESIZE)]
+        cmd.append(url)
+        return _run_carousel(job, cmd)
     cmd = YTDLP + base_args() + ["-f", sel, "-o", outtmpl, "--progress",
                                  "--max-filesize", str(MAX_FILESIZE)]
     if audio_fmt:
@@ -522,7 +567,7 @@ def worker(job):
         return
     files.sort(key=lambda f: os.path.getsize(f), reverse=True)
     best = files[0]
-    _upd(job, status="done", percent=100.0, speed="", eta="",
+    _upd(job, status="done", percent=100.0, speed="", eta="", files=files,
          path=best, filename=os.path.basename(best), size=os.path.getsize(best))
 
 
@@ -645,8 +690,15 @@ class Handler(BaseHTTPRequestHandler):
                                     "pin": bool(ACCESS_PIN)})
         if path.startswith("/static/"):
             name = os.path.basename(path[len("/static/"):])
-            ctype = "text/css" if name.endswith(".css") else (
-                "application/javascript" if name.endswith(".js") else "application/octet-stream")
+            ctype = "application/octet-stream"
+            if name.endswith(".css"):
+                ctype = "text/css"
+            elif name.endswith(".js"):
+                ctype = "application/javascript"
+            elif name.endswith(".webmanifest"):
+                ctype = "application/manifest+json; charset=utf-8"
+            elif name.endswith(".png"):
+                ctype = "image/png"
             return self._file(os.path.join(STATIC, name), ctype)
         if path == "/favicon.ico":
             return self._send(204, b"", "image/x-icon")
@@ -724,6 +776,21 @@ class Handler(BaseHTTPRequestHandler):
             info = run_info(url)
         except JobError as e:
             return self._json(200, {"ok": False, "error": str(e)})
+        if info.get("_carousel"):
+            first = info["entries"][0]
+            return self._json(200, {
+                "ok": True,
+                "url": url,
+                "carousel": True,
+                "count": info["count"],
+                "title": info.get("title") or first.get("title") or "كاروسيل صور",
+                "thumbnail": first.get("thumbnail") or "",
+                "duration": "",
+                "uploader": first.get("uploader") or first.get("channel") or "",
+                "site": (first.get("extractor_key") or "Instagram"),
+                "options": [{"key": "carousel", "label": "كل الصور (%d)" % info["count"],
+                             "height": 0, "size": "", "note": ""}],
+            })
         dur = info.get("duration") or 0
         mins, secs = divmod(int(dur or 0), 60)
         opts = build_options(info)
@@ -765,6 +832,9 @@ class Handler(BaseHTTPRequestHandler):
                 "percent": job["percent"], "speed": job["speed"], "eta": job["eta"],
                 "filename": job["filename"], "size": human_size(job["size"]),
                 "bytes": job["size"],
+                "count": len(job.get("files") or []),
+                "files": [{"i": i, "name": os.path.basename(f), "size": human_size(os.path.getsize(f))}
+                          for i, f in enumerate((job.get("files") or [])[:30])],
                 "error": job["error"], "title": job["title"],
             })
 
@@ -788,9 +858,16 @@ class Handler(BaseHTTPRequestHandler):
             job = JOBS.get(jid)
         if not job or job["status"] != "done" or not os.path.isfile(job["path"]):
             return self._json(404, {"ok": False, "error": "الملف مش جاهز."})
-        p = job["path"]
+        files = job.get("files") or ([job["path"]] if job.get("path") else [])
+        try:
+            idx = int(parse_qs(urlparse(self.path).query).get("i", ["0"])[0])
+        except Exception:
+            idx = 0
+        if idx < 0 or idx >= len(files):
+            return self._json(404, {"ok": False, "error": "الملف مش موجود."})
+        p = files[idx]
         size = os.path.getsize(p)
-        name = job["filename"]
+        name = os.path.basename(p)
         ext = os.path.splitext(name)[1] or ".mp4"
         ascii_name = re.sub(r"[^A-Za-z0-9._-]+", "_", os.path.splitext(name)[0]).strip("_")[:60]
         ascii_name = (ascii_name or "video") + ext

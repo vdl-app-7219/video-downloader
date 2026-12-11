@@ -3,7 +3,17 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5, viewport-fit=cover">
-<meta name="theme-color" content="#0a0d16">
+<meta name="theme-color" content="#080b12">
+<link rel="manifest" href="/static/manifest.webmanifest">
+<link rel="icon" href="/static/icon-192.png" sizes="192x192">
+<link rel="apple-touch-icon" href="/static/icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="محمّل الفيديوهات">
+<link rel="apple-touch-startup-image" href="/static/splash-1170x2532.png" media="(device-width:390px) and (device-height:844px) and (-webkit-device-pixel-ratio:3)">
+<link rel="apple-touch-startup-image" href="/static/splash-1290x2796.png" media="(device-width:430px) and (device-height:932px) and (-webkit-device-pixel-ratio:3)">
+<link rel="apple-touch-startup-image" href="/static/splash-750x1334.png" media="(device-width:375px) and (device-height:667px) and (-webkit-device-pixel-ratio:2)">
 <title>محمّل الفيديوهات</title>
 <style>
   *,*::before,*::after{box-sizing:border-box}
@@ -146,6 +156,27 @@
     border-radius:14px;min-height:54px;font-size:16px;box-shadow:0 10px 26px rgba(58,160,255,.26)}
   a.save svg{width:19px;height:19px;stroke:currentColor;fill:none;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
 
+  #grid{display:none;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px}
+  #grid .cell{position:relative;border-radius:10px;overflow:hidden;background:#10141d;aspect-ratio:9/16}
+  #grid .cell img{width:100%;height:100%;object-fit:cover;display:block}
+  #grid .cell button{position:absolute;inset:auto 4px 4px 4px;font:inherit;font-size:10.5px;font-weight:700;
+    background:rgba(8,11,18,.82);color:#7ef0bd;border:1px solid rgba(61,220,151,.4);
+    border-radius:7px;padding:4px 0;cursor:pointer}
+  #batch{display:none;margin-top:6px}
+  #history{display:none;margin-top:22px}
+  .row{display:flex;align-items:center;gap:10px;background:rgba(255,255,255,.035);
+    border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:8px}
+  .row .rt{flex:1;min-width:0}
+  .row .rt b{display:block;font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .row .rt span{font-size:11px;color:var(--dim)}
+  .row .st{font-size:11px;padding:3px 8px;border-radius:7px;white-space:nowrap;flex:0 0 auto}
+  .st.wait{background:rgba(255,255,255,.07);color:#96a2b6}
+  .st.run{background:rgba(58,160,255,.16);color:#8cc7ff}
+  .st.ok{background:rgba(61,220,151,.16);color:#6ee7b7}
+  .st.bad{background:rgba(255,107,107,.16);color:#ffb3b3}
+  .row a.mini,.row button.mini{flex:0 0 auto;font:inherit;font-size:11.5px;font-weight:700;
+    background:rgba(61,220,151,.14);color:#7ef0bd;border:1px solid rgba(61,220,151,.35);
+    border-radius:9px;padding:6px 10px;text-decoration:none;cursor:pointer}
   .prep{display:none;text-align:center;font-size:11.5px;color:#7f8ca0;margin-top:10px;font-variant-numeric:tabular-nums}
   .err{display:none;margin-top:14px;background:rgba(255,107,107,.1);border:1px solid rgba(255,107,107,.32);
     color:#ffc9c9;border-radius:13px;padding:12px 14px;font-size:13px;line-height:1.65}
@@ -165,6 +196,12 @@
   .gatebox input:focus{border-color:rgba(61,220,151,.55)}
   .credit{margin-top:16px;text-align:center;font-size:11px;color:#3d475a;letter-spacing:.3px;
     direction:ltr;font-weight:400}
+  .contact{margin-top:7px;text-align:center;font-size:12px;color:#64718a;letter-spacing:.2px}
+  .contact a{color:#64718a;text-decoration:none;font-variant-numeric:tabular-nums}
+  .contact .sep{margin:0 7px;opacity:.6}
+  .contact .fb{color:#64718a}
+  .disclaimer{margin:11px auto 0;max-width:430px;text-align:center;font-size:11px;
+    line-height:1.95;color:#5b687f;font-weight:400}
   footer{margin-top:26px;text-align:center;font-size:11px;color:#414c60}
   @media (max-width:420px){
     body{padding:16px 12px 32px}
@@ -221,6 +258,11 @@
       </button>
     </div>
 
+    <div id="batch">
+      <div class="qtitle" style="margin-top:16px">قايمة التحميل</div>
+      <div id="batchList"></div>
+    </div>
+
     <div id="progress">
       <div class="bar"><div class="fill" id="fill"></div></div>
       <div class="prow">
@@ -239,11 +281,17 @@
         <span>تنزيل الملف</span>
       </a>
       <div class="savehint" id="saveHint"></div>
+      <div id="grid"></div>
       <video id="preview" class="preview" controls playsinline webkit-playsinline preload="metadata"></video>
       <p class="fname" id="fname"></p>
       <div class="fsize" id="fsize"></div>
       <button class="btn btn-ghost btn-block" id="againBtn">تحميل لينك تاني</button>
     </div>
+  </div>
+
+  <div id="history">
+    <div class="qtitle">آخر التحميلات</div>
+    <div id="historyList"></div>
   </div>
 
   <div class="sites">
@@ -253,6 +301,8 @@
   <div class="hint" id="engineHint"></div>
   <footer>شغال من الموبايل ومن اللابتوب</footer>
   <div class="credit" dir="ltr">By: Rady Ramadan Elwakel</div>
+  <!--CONTACT-->
+  <div class="disclaimer">الموقع ده للاستخدام الشخصي. ممنوع استخدامه في تحميل أي محتوى محرّم أو مسيء. المسؤولية على من يستخدمه.</div>
 </div>
 
 <div class="gate" id="gate">
@@ -318,15 +368,17 @@
 
   function reset(){
     err(''); show($('result'),false); show($('progress'),false); show($('done'),false); show($('prep'),false);
+    var g=$('grid'); if(g){ show(g,false); g.innerHTML=''; }
     state.info=null; state.job=null; state.file=null; state.ready=false; state.showProgress=false;
     if(state.timer){ clearInterval(state.timer); state.timer=null; }
   }
 
   // ---- step 1: read the link, list qualities, and warm up the best one in the background
   function doFetch(){
-    var u = urlEl.value.trim();
-    if(!u){ err('حط لينك الأول.'); urlEl.focus(); return; }
-    if(!/^https?:\/\//i.test(u)){ err('اللينك لازم يبدأ بـ http أو https'); return; }
+    var urls = extractUrls(urlEl.value);
+    if(!urls.length){ err('حط لينك الأول.'); urlEl.focus(); return; }
+    if(urls.length > 1){ startBatch(urls); return; }
+    var u = urls[0];
     reset(); busy(fetchBtn,true);
     post('/api/info',{url:u}).then(function(r){
       busy(fetchBtn,false);
@@ -458,6 +510,32 @@
     show($('progress'),false); show($('result'),false);
     $('fname').textContent = (r.filename||'');
     $('fsize').textContent = r.size ? ('الحجم: ' + r.size) : '';
+    var grid = $('grid');
+    if(r.count > 1 && r.files && r.files.length){
+      grid.innerHTML='';
+      r.files.forEach(function(f, i){
+        var cell = document.createElement('div'); cell.className='cell';
+        var im = document.createElement('img');
+        var base = fileUrl(state.job);
+        im.src = base + (base.indexOf('?')>=0?'&':'?') + 'i=' + i;
+        im.loading = 'lazy';
+        var b = document.createElement('button'); b.textContent = 'احفظ';
+        b.onclick = function(){
+          var u = fileUrl(state.job);
+          saveItem(u + (u.indexOf('?')>=0?'&':'?') + 'i=' + i, b);
+        };
+        cell.appendChild(im); cell.appendChild(b); grid.appendChild(cell);
+      });
+      show(grid, true); show($('preview'), false);
+      $('fname').textContent = r.filename || ('البوم فيه ' + r.count + ' صورة');
+      $('fsize').textContent = 'عدد الصور: ' + r.count;
+      show($('shareBtn'), false); show($('saveLink'), false);
+      $('saveHint').textContent = 'دوس «احفظ» تحت أي صورة → شيت المشاركة → «حفظ الصورة».';
+      $('saveHint').style.display='block';
+      show($('done'), true);
+      return;
+    }
+    show(grid, false); grid.innerHTML='';
     var pv = $('preview'); pv.src = url; show(pv,true);
     $('saveLink').href = url + (url.indexOf('?')>=0 ? '&' : '?') + 'dl=1';
     if(shareOk() && (!r.bytes || r.bytes < 60*1024*1024)){
@@ -520,6 +598,7 @@
 
   fetchBtn.onclick = doFetch;
 
+  renderHistory();
   fetch('/api/health').then(function(r){ return r.json(); }).then(function(h){
     if(!h.engine){ $('engineHint').textContent = 'محرّك التحميل مش متسطّب على السيرفر.'; }
     if(h.pin && !PIN){ gate(true); }
@@ -528,6 +607,122 @@
         .then(function(r){ if(r.status===401){ needPin(); } }).catch(function(){});
     }
   }).catch(function(){});
+
+  function esc(t){ return String(t||'').replace(/[&<>"]/g, function(c){
+    return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c]; }); }
+
+  function extractUrls(text){
+    var m = (text||'').match(/https?:\/\/[^\s<>"']+/gi) || [];
+    var out = [], seen = {};
+    m.forEach(function(u){ u = u.replace(/[)\].,]+$/, ''); if(!seen[u]){ seen[u]=1; out.push(u); } });
+    return out;
+  }
+
+  function fileUrl(id){ return '/api/job/' + id + '/file' + (PIN ? ('?pin=' + encodeURIComponent(PIN)) : ''); }
+
+  function saveItem(url, btn){
+    var dl = url + (url.indexOf('?')>=0?'&':'?') + 'dl=1';
+    function plain(){
+      var a=document.createElement('a'); a.href=dl; a.rel='noopener';
+      document.body.appendChild(a); a.click(); a.remove();
+    }
+    if(!(shareOk() && navigator.share)){ plain(); return; }
+    var old = btn.textContent; btn.disabled = true; btn.textContent = 'بجهّز…';
+    fetch(url).then(function(r){ return r.blob(); }).then(function(b){
+      var isImg = (b.type||'').indexOf('image') === 0;
+      var f = new File([b], 'file-' + Date.now() + (isImg ? '.jpg' : '.mp4'), {type: b.type || 'application/octet-stream'});
+      btn.disabled = false; btn.textContent = old;
+      if(navigator.canShare && navigator.canShare({files:[f]})){
+        navigator.share({files:[f]}).catch(function(){ plain(); });
+      } else { plain(); }
+    }).catch(function(){ btn.disabled = false; btn.textContent = old; plain(); });
+  }
+
+  function hostOf(u){ try { return new URL(u).hostname.replace(/^www\./,''); } catch(e){ return ''; } }
+
+  function startBatch(urls){
+    reset(); err('');
+    state.batch = urls.map(function(u){ return {url:u, id:null, status:'wait', pct:0}; });
+    show($('batch'), true); renderBatch();
+    state.batch.forEach(function(item){
+      post('/api/download',{url:item.url, quality:'best'}).then(function(r){
+        if(!r.ok){ item.status='bad'; item.err=r.error||'فشل'; renderBatch(); return; }
+        item.id = r.job; item.status='run'; renderBatch();
+      }).catch(function(){ item.status='bad'; item.err='مش قادر أوصل'; renderBatch(); });
+    });
+    if(state.timer) clearInterval(state.timer);
+    state.timer = setInterval(pollBatch, 1200);
+  }
+
+  function pollBatch(){
+    var live = state.batch.filter(function(i){ return i.id && (i.status==='run'||i.status==='wait'); });
+    if(!live.length){ if(state.timer){ clearInterval(state.timer); state.timer=null; } return; }
+    live.forEach(function(item){
+      get('/api/job/'+item.id).then(function(r){
+        if(!r.ok){ return; }
+        if(r.status==='queued'){ item.status='wait'; item.pos=r.position; item.pct=0; }
+        else if(r.status==='running'||r.status==='merging'){ item.status='run'; item.pct=r.percent||0; }
+        else if(r.status==='done'){
+          item.status='ok'; item.title=r.filename; item.size=r.size; item.count=r.count||1;
+          addHistory({job:item.id, title:r.filename, site:hostOf(item.url), size:r.size,
+                      count:item.count, when:new Date().toLocaleString('ar-EG')});
+        }
+        else if(r.status==='error'){ item.status='bad'; item.err=r.error; }
+        renderBatch();
+      });
+    });
+  }
+
+  function renderBatch(){
+    var box = $('batchList'); box.innerHTML='';
+    (state.batch||[]).forEach(function(item){
+      var row = document.createElement('div'); row.className='row';
+      var label = 'مستني', cls = 'wait';
+      if(item.status==='run'){ label = Math.round(item.pct||0) + '%'; cls='run'; }
+      else if(item.status==='wait' && item.pos){ label = 'دور ' + item.pos; }
+      else if(item.status==='ok'){ label = 'خلص'; cls='ok'; }
+      else if(item.status==='bad'){ label = 'فشل'; cls='bad'; }
+      row.innerHTML = '<div class="rt"><b>' + esc(item.title || item.url) + '</b><span>' +
+        esc(item.size || item.err || hostOf(item.url)) + '</span></div>' +
+        '<span class="st ' + cls + '">' + label + '</span>';
+      if(item.status==='ok' && item.id){
+        var b = document.createElement('button'); b.className='mini'; b.textContent='احفظ';
+        b.onclick = function(){ saveItem(fileUrl(item.id), b); };
+        row.appendChild(b);
+      }
+      box.appendChild(row);
+    });
+  }
+
+  function addHistory(rec){
+    try {
+      var h = JSON.parse(localStorage.getItem('vdl_hist') || '[]');
+      h.unshift(rec); localStorage.setItem('vdl_hist', JSON.stringify(h.slice(0,20)));
+    } catch(e){}
+    renderHistory();
+  }
+
+  function renderHistory(){
+    var h = [];
+    try { h = JSON.parse(localStorage.getItem('vdl_hist') || '[]'); } catch(e){}
+    var box = $('historyList');
+    if(!h.length){ show($('history'), false); return; }
+    box.innerHTML = '';
+    h.forEach(function(it){
+      var row = document.createElement('div'); row.className = 'row';
+      row.innerHTML = '<div class="rt"><b>' + esc(it.title||'') + '</b><span>' +
+        esc(it.site||'') + (it.size ? ' · ' + esc(it.size) : '') + (it.when ? ' · ' + esc(it.when) : '') + '</span></div>';
+      var b = document.createElement('button'); b.className='mini'; b.textContent='افتح';
+      b.onclick = function(){
+        get('/api/job/' + it.job).then(function(r){
+          if(!r.ok || r.status !== 'done'){ b.textContent='اتشال'; b.disabled=true; return; }
+          saveItem(fileUrl(it.job), b);
+        }).catch(function(){ b.textContent='اتشال'; b.disabled=true; });
+      };
+      row.appendChild(b); box.appendChild(row);
+    });
+    show($('history'), true);
+  }
 
   function pinSubmit(){
     var v = ($('pinInput').value||'').trim();
