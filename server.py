@@ -5,10 +5,12 @@
 Standard library only (works with the Windows embeddable Python).
 """
 import glob
+import ipaddress
 import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -29,6 +31,8 @@ PORT = int(os.environ.get("PORT", "8756"))
 COOKIES = os.environ.get("COOKIES_FILE") or os.path.join(BASE, "cookies.txt")
 MAX_JOBS = int(os.environ.get("MAX_CONCURRENT", "2"))
 ACCESS_PIN = os.environ.get("ACCESS_PIN", "").strip()
+CONTACT_PHONE = os.environ.get("CONTACT_PHONE", "").strip()
+CONTACT_FB = os.environ.get("CONTACT_FB", "").strip()
 MAX_FILESIZE = int(float(os.environ.get("MAX_FILESIZE_MB", "300")) * 1024 * 1024)
 JOB_TIMEOUT = int(os.environ.get("JOB_TIMEOUT", "600"))
 SERVE_GRACE = int(os.environ.get("SERVE_GRACE", "180"))
@@ -79,6 +83,9 @@ def find_ffmpeg_dir():
 FFMPEG_DIR = find_ffmpeg_dir()
 
 
+PROXY_PORT = 0
+
+
 def base_args():
     a = ["--no-playlist", "--no-warnings", "--newline", "--no-check-formats",
          "--socket-timeout", "20", "--retries", "5", "--fragment-retries", "10",
@@ -87,6 +94,8 @@ def base_args():
         a += ["--ffmpeg-location", FFMPEG_DIR]
     if os.path.isfile(COOKIES):
         a += ["--cookies", COOKIES]
+    if PROXY_PORT:
+        a += ["--proxy", "http://127.0.0.1:%d" % PROXY_PORT]
     deno = os.path.join(BIN, "deno.exe" if IS_WIN else "deno")
     if os.path.isfile(deno):
         a += ["--js-runtimes", "deno:" + deno]
@@ -155,6 +164,44 @@ def arabic_error(raw):
     return "التحميل فشل: " + detail[:220]
 
 
+BLOCKED_HOSTNAMES = {
+    "localhost", "metadata", "metadata.google.internal", "instance-data",
+    "metadata.goog", "metadata.azure.com", "169.254.169.254",
+}
+
+
+def ip_blocked(ip):
+    """True for anything that is not a plain public internet address."""
+    try:
+        a = ipaddress.ip_address(str(ip).split("%")[0])
+    except Exception:
+        return True
+    if a.version == 6 and a.ipv4_mapped is not None:
+        return ip_blocked(a.ipv4_mapped)
+    return bool(a.is_private or a.is_loopback or a.is_link_local or a.is_multicast
+                or a.is_reserved or a.is_unspecified)
+
+
+def host_blocked(host):
+    """Resolve the host and refuse it if any address is internal."""
+    h = (host or "").strip().strip("[]").lower().rstrip(".")
+    if not h:
+        return True
+    if h in BLOCKED_HOSTNAMES or h.endswith(".local") or h.endswith(".internal") \
+            or h.endswith(".localhost") or h.endswith(".home.arpa"):
+        return True
+    try:
+        infos = socket.getaddrinfo(h, None)
+    except Exception:
+        return True
+    if not infos:
+        return True
+    for info in infos:
+        if ip_blocked(info[4][0]):
+            return True
+    return False
+
+
 def safe_url(u):
     try:
         p = urlparse(u.strip())
@@ -162,15 +209,106 @@ def safe_url(u):
         return False
     if p.scheme not in ("http", "https"):
         return False
-    host = (p.hostname or "").lower()
-    if not host or "." not in host:
+    if not p.hostname:
         return False
-    bad = ("localhost", "127.", "0.0.0.0", "10.", "192.168.", "169.254.", "::1")
-    if host.startswith(bad) or host.endswith(".local") or host.endswith(".internal"):
-        return False
-    if re.match(r"^172\.(1[6-9]|2\d|3[01])\.", host):
-        return False
-    return True
+    return not host_blocked(p.hostname)
+
+
+class BlockProxy(threading.Thread):
+    """Minimal HTTP proxy that refuses internal targets.
+
+    yt-dlp sends every extractor request and every media fetch through it, so a
+    redirect or a media URL that points inside the network is refused too.
+    """
+
+    daemon = True
+
+    def __init__(self):
+        super().__init__(daemon=True)
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.sock.bind(("127.0.0.1", 0))
+        self.sock.listen(128)
+        self.port = self.sock.getsockname()[1]
+        self.refused = []
+
+    def run(self):
+        while True:
+            try:
+                conn, _ = self.sock.accept()
+            except Exception:
+                return
+            threading.Thread(target=self._handle, args=(conn,), daemon=True).start()
+
+    @staticmethod
+    def _pipe(src, dst):
+        try:
+            while True:
+                chunk = src.recv(65536)
+                if not chunk:
+                    break
+                dst.sendall(chunk)
+        except Exception:
+            pass
+        finally:
+            try:
+                dst.shutdown(socket.SHUT_WR)
+            except Exception:
+                pass
+
+    def _handle(self, conn):
+        up = None
+        try:
+            conn.settimeout(30)
+            data = b""
+            while b"\r\n\r\n" not in data and len(data) < 65536:
+                chunk = conn.recv(4096)
+                if not chunk:
+                    return
+                data += chunk
+            if not data:
+                return
+            first = data.split(b"\r\n\r\n")[0].decode("latin-1").split("\r\n")[0]
+            bits = first.split()
+            if len(bits) < 2:
+                return
+            method, target = bits[0].upper(), bits[1]
+            if method == "CONNECT":
+                host, _, port = target.partition(":")
+                port = int(port or 443)
+            else:
+                u = urlparse(target)
+                if u.scheme != "http":
+                    return
+                host, port = u.hostname, (u.port or 80)
+            if not host or host_blocked(host):
+                self.refused.append("%s %s" % (method, target))
+                if len(self.refused) > 100:
+                    del self.refused[:-100]
+                try:
+                    conn.sendall(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                except Exception:
+                    pass
+                return
+            up = socket.create_connection((host, port), timeout=30)
+            if method == "CONNECT":
+                conn.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
+            else:
+                up.sendall(data)
+            threading.Thread(target=self._pipe, args=(up, conn), daemon=True).start()
+            self._pipe(conn, up)
+        except Exception:
+            pass
+        finally:
+            try:
+                conn.close()
+            except Exception:
+                pass
+            try:
+                if up:
+                    up.close()
+            except Exception:
+                pass
 
 
 def run_info(url):
@@ -261,6 +399,24 @@ def selector_for(key):
         h = m.group(1)
         return ("bv*[height<=?%s]+ba/b[height<=?%s]/b" % (h, h)), False
     return "b/bv*+ba", False
+
+
+def _esc(t):
+    return (t or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+
+
+def contact_html():
+    """Contact line built from env vars. Empty when nothing is configured."""
+    parts = []
+    if CONTACT_PHONE:
+        tel = re.sub(r"[^0-9+]", "", CONTACT_PHONE)
+        parts.append('<a href="tel:%s" dir="ltr">%s</a>' % (_esc(tel), _esc(CONTACT_PHONE)))
+    if CONTACT_FB:
+        u = CONTACT_FB if re.match(r"^https?://", CONTACT_FB) else "https://" + CONTACT_FB
+        parts.append('<a href="%s" target="_blank" rel="noopener noreferrer">فيسبوك</a>' % _esc(u))
+    if not parts:
+        return ""
+    return '<div class="contact">' + '<span class="sep">·</span>'.join(parts) + "</div>"
 
 
 # ---------------------------------------------------------------- jobs
@@ -483,7 +639,7 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/api/") and path != "/api/health" and not self._pin_ok():
             return self._json(401, {"ok": False, "need_pin": True, "error": "محتاج كود الدخول."})
         if path in ("/", "/index.html"):
-            return self._file(os.path.join(STATIC, "index.html"), "text/html; charset=utf-8")
+            return self._index()
         if path == "/api/health":
             return self._json(200, {"ok": True, "engine": bool(YTDLP), "ffmpeg": bool(FFMPEG_DIR),
                                     "pin": bool(ACCESS_PIN)})
@@ -505,6 +661,11 @@ class Handler(BaseHTTPRequestHandler):
     def do_HEAD(self):
         path = urlparse(self.path).path
         m = re.match(r"^/api/job/([0-9a-f]{6,})/file$", path)
+        if m and not self._pin_ok():
+            self.send_response(401)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         if m and self._pin_ok():
             with JOBS_LOCK:
                 job = JOBS.get(m.group(1))
@@ -537,6 +698,15 @@ class Handler(BaseHTTPRequestHandler):
         return self._json(404, {"ok": False, "error": "مش موجود"})
 
     # ---------- handlers
+    def _index(self):
+        try:
+            with open(os.path.join(STATIC, "index.html"), "rb") as f:
+                html = f.read().decode("utf-8")
+        except Exception:
+            return self._send(404, "not found", "text/plain; charset=utf-8")
+        html = html.replace("<!--CONTACT-->", contact_html())
+        self._send(200, html, "text/html; charset=utf-8")
+
     def _file(self, p, ctype):
         if not os.path.isfile(p):
             return self._send(404, "not found", "text/plain; charset=utf-8")
@@ -699,6 +869,10 @@ def lan_ip():
 def main():
     if not YTDLP:
         print("!! yt-dlp مش موجود. شغّل setup مرة واحدة.")
+    global PROXY_PORT
+    proxy = BlockProxy()
+    proxy.start()
+    PROXY_PORT = proxy.port
     threading.Thread(target=reap, daemon=True).start()
     threading.Thread(target=dispatcher, daemon=True).start()
     srv = ThreadingHTTPServer((HOST, PORT), Handler)
