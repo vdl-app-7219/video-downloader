@@ -276,7 +276,7 @@
     <div id="done">
       <button class="btn btn-primary btn-block savebig" id="shareBtn" style="display:none">
         <svg viewBox="0 0 24 24" style="width:21px;height:21px;stroke:currentColor;fill:none;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round"><path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M5 20h14"/></svg>
-        <span>احفظ في المعرض</span>
+        <span>تحميل</span>
       </button>
       <a class="save savebig" id="saveLink" href="#" style="display:none">
         <svg viewBox="0 0 24 24"><path d="M12 3v12"/><path d="M7 11l5 5 5-5"/><path d="M4 20h16"/></svg>
@@ -492,7 +492,7 @@
                     size: r.size, count: r.count||1, when: new Date().toLocaleString('ar-EG')});
         if(state.showProgress){ renderDone(r, url); }
         else {
-          dlBtn.querySelector('.lbl').textContent = shareOk() ? 'احفظ في المعرض' : 'تنزيل الملف';
+          dlBtn.querySelector('.lbl').textContent = 'تحميل';
         }
       } else if(r.status==='error' || r.status==='canceled'){
         if(state.timer){ clearInterval(state.timer); state.timer=null; }
@@ -505,30 +505,50 @@
   function prefetch(url, filename){
     if(state.file || state.fileLoading || (state.bytes && state.bytes > 60*1024*1024)) return;
     state.fileLoading = true;
-    fetch(url, {credentials:'same-origin'}).then(function(r){
-      if(!r.ok) throw new Error('http ' + r.status);
-      var ct = (r.headers.get('content-type') || '').toLowerCase();
-      if(ct.indexOf('text/') === 0 || ct.indexOf('json') >= 0) throw new Error('not a media response');
-      return r.blob().then(function(b){ return {b:b, ct:ct}; });
-    }).then(function(o){
-      var b = o.b;
-      if(!b || !b.size) throw new Error('empty body');
+    function grab(useHeaderPin){
+      var opts = {credentials:'same-origin'};
+      if(useHeaderPin && PIN) opts.headers = {'X-Pin': PIN};
+      return fetch(url, opts).then(function(r){
+        if(!r.ok) throw new Error('http ' + r.status);
+        var ct = (r.headers.get('content-type') || '').toLowerCase();
+        if(ct.indexOf('text/') === 0 || ct.indexOf('json') >= 0) throw new Error('not a media response');
+        return r.blob();
+      });
+    }
+    function firstTag(b){
       return b.slice(0, 12).arrayBuffer().then(function(head){
         var h = new Uint8Array(head);
-        var tag = String.fromCharCode(h[4]||0, h[5]||0, h[6]||0, h[7]||0);
-        var isMp4 = (tag === 'ftyp' || tag === 'moov' || tag === 'mdat' || tag === 'wide' || tag === 'free');
-        var looksVideo = isMp4 || /^video\//i.test(b.type || '') || /^video\//i.test(o.ct || '');
-        if(!looksVideo) throw new Error('blob is not a video');
-        var nm = (filename || $('fname').textContent || 'video.mp4').replace(/[\\/:*?"<>|]/g, '_').trim();
-        if(!/\.(mp4|mov|m4v)$/i.test(nm)) nm = (nm || 'video') + '.mp4';
-        var t = /^video\//i.test(b.type || '') ? b.type : (/^video\//i.test(o.ct || '') ? o.ct.split(';')[0] : 'video/mp4');
-        state.file = new File([b], nm, {type: t});
+        return String.fromCharCode(h[4]||0, h[5]||0, h[6]||0, h[7]||0);
+      });
+    }
+    function accept(b, tag){
+      if(!b || !b.size) throw new Error('empty body');
+      if(tag !== 'ftyp') throw new Error('not an mp4 (tag ' + tag + ')');
+      var nm = (filename || $('fname').textContent || 'video.mp4').replace(/[\\/:*?"<>|]/g, '_').trim();
+      if(!/\.(mp4|mov|m4v)$/i.test(nm)) nm = (nm || 'video') + '.mp4';
+      var t = /^video\//i.test(b.type || '') ? b.type : 'video/mp4';
+      state.file = new File([b], nm, {type: t});
+    }
+    grab(false).then(function(b){
+      return firstTag(b).then(function(tag){
+        if(tag === 'ftyp') return accept(b, tag);
+        return grab(true).then(function(b2){ return firstTag(b2).then(function(t2){ accept(b2, t2); }); });
       });
     }).catch(function(){ state.file = null; state.fileFailed = true; })
-      .then(function(){ state.fileLoading = false; });
+      .then(function(){ state.fileLoading = false; if(isIOS) setSaveBtn(); });
   }
 
   // iOS: show the video inline (big, centred) with a clear long-press instruction.
+  function setSaveBtn(){
+    var b = $('shareBtn');
+    if(!b) return;
+    var ready = !!state.file;
+    b.disabled = !ready;
+    b.style.opacity = ready ? '' : '.55';
+    b.querySelector('span').textContent = ready ? 'تحميل' : 'بنجز…';
+    show(b, true);
+  }
+
   function showInline(msg){
     show($('result'), false);          // one save button only: no duplicate CTA
     show($('done'), true);
@@ -538,7 +558,7 @@
     show(pv, true);
     $('saveHint').textContent = msg;
     $('saveHint').style.display = 'block';
-    show($('shareBtn'), true);
+    setSaveBtn();
     try { pv.scrollIntoView({behavior:'smooth', block:'center'}); } catch(e){}
   }
 
@@ -576,12 +596,12 @@
     $('saveLink').href = url + (url.indexOf('?')>=0 ? '&' : '?') + 'dl=1';
     if(shareOk() && (!r.bytes || r.bytes < 60*1024*1024)){
       show($('shareBtn'),true); show($('saveLink'),false);
-      $('saveHint').textContent = 'دوس «احفظ في المعرض» → يفتح شيت المشاركة → اختار «حفظ الفيديو». ولو الشيت مش ظاهر، دوس مطولاً على الفيديو واختار «حفظ في الصور».';
+      $('saveHint').textContent = 'دوس «تحميل» → يفتح شيت المشاركة → اختار «حفظ الفيديو». ولو الشيت مش ظاهر، دوس مطولاً على الفيديو واختار «حفظ في الصور».';
       $('saveHint').style.display='block';
     } else {
       if(isIOS){
-        show($('shareBtn'),true); show($('saveLink'),false);
-        $('saveHint').textContent = 'دوس «احفظ في المعرض» → شيت المشاركة → «حفظ الفيديو». ولو الشيت مش ظاهر، دوس مطول على الفيديو واختار «حفظ في الصور».';
+        show($('shareBtn'),true); show($('saveLink'),false); setSaveBtn();
+        $('saveHint').textContent = 'دوس «تحميل» → شيت المشاركة → «حفظ الفيديو». ولو الشيت مش ظاهر، دوس مطول على الفيديو واختار «حفظ في الصور».';
         $('saveHint').style.display='block';
       } else {
         show($('shareBtn'),false); show($('saveLink'),true);
@@ -597,20 +617,12 @@
     if(shareOk() && state.file && navigator.canShare && navigator.canShare({files:[state.file]})){
       navigator.share({files:[state.file]}).catch(function(e2){
         if(e2 && e2.name === 'AbortError') return;
-        showInline('شيت المشاركة مش فتح. دوس مطول على الفيديو تحت واختار «حفظ في الصور».');
+        showInline('مش قادر أفتح المشاركة، حدّث الصفحة.');
       });
       return true;
     }
     if(isIOS){
-      if(!state.file){
-        if(state.fileFailed){
-          showInline('مش قادر أجهّز الملف للمشاركة. دوس مطول على الفيديو تحت واختار «حفظ في الصور».');
-        } else {
-          showInline('بنجهّز الملف… ثانية واحدة، وبعد كده دوس «احفظ في المعرض» تاني. ولو لسه، دوس مطول على الفيديو واختار «حفظ في الصور».');
-        }
-      } else {
-        showInline('دوس مطول على الفيديو واختار «حفظ في الصور».');
-      }
+      showInline(state.file ? 'مش قادر أفتح المشاركة، حدّث الصفحة.' : 'بنجز الملف… استنى لحد ما الزرار يرجع «تحميل» ودوس تاني.');
       return true;
     }
     return false;
