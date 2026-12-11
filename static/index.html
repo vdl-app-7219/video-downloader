@@ -549,11 +549,13 @@
   function setSaveBtn(){
     var b = $('shareBtn');
     if(!b) return;
-    var ready = !!state.file;
-    b.disabled = !ready;
-    b.style.opacity = ready ? '' : '.55';
-    b.querySelector('span').textContent = ready ? 'تحميل' : 'بنجز…';
+    var ready = !!(state.file || state.ready);
+    b.disabled = false;
+    b.style.opacity = '';
+    b.querySelector('span').textContent = 'تحميل';
     show(b, true);
+    var so = $('shareOpt');
+    if(so) show(so, !!(state.file && navigator.share && navigator.canShare && navigator.canShare({files:[state.file]})));
   }
 
   function showInline(msg){
@@ -605,12 +607,12 @@
     $('saveLink').href = url + (url.indexOf('?')>=0 ? '&' : '?') + 'dl=1';
     if(shareOk() && (!r.bytes || r.bytes < 60*1024*1024)){
       show($('shareBtn'),true); show($('saveLink'),false);
-      $('saveHint').textContent = 'دوس «تحميل» → يفتح شيت المشاركة → اختار «حفظ الفيديو». ولو الشيت مش ظاهر، دوس مطولاً على الفيديو واختار «حفظ في الصور».';
+      $('saveHint').textContent = 'دوس مطول على الفيديو واختار «حفظ في الصورة». وزرار «تحميل» كمان شغال.';
       $('saveHint').style.display='block';
     } else {
       if(isIOS){
         show($('shareBtn'),true); show($('saveLink'),false); setSaveBtn();
-        $('saveHint').textContent = 'دوس «تحميل» → شيت المشاركة → «حفظ الفيديو». ولو الشيت مش ظاهر، دوس مطول على الفيديو واختار «حفظ في الصور».';
+        $('saveHint').textContent = 'دوس مطول على الفيديو واختار «حفظ في الصورة». وزرار «تحميل» كمان شغال.';
         $('saveHint').style.display='block';
       } else {
         show($('shareBtn'),false); show($('saveLink'),true);
@@ -629,29 +631,33 @@
     try { console.warn('[share] ' + d); } catch(_){}
   }
 
-  function saveNow(){
-    // NOTE: navigator.share MUST be the first thing that happens on the tap.
-    if(shareOk() && state.file && navigator.canShare && navigator.canShare({files:[state.file]})){
-      var p = navigator.share({files:[state.file]});
-      if(p && p.catch) p.catch(function(e2){
-        if(e2 && e2.name === 'AbortError') return;
-        shareErrLine(e2);
-        showInline('دوس مطول على الفيديو تحت واختار «حفظ في الصورة».');
-      });
+  function shareNow(){
+    if(!(state.file && navigator.share && navigator.canShare && navigator.canShare({files:[state.file]}))){
+      showInline('المشاركة مش متاحة على المتصفح ده. دوس مطول على الفيديو واختار «حفظ في الصورة».');
       return true;
     }
-    if(isIOS){
-      showInline(state.file ? 'دوس مطول على الفيديو تحت واختار «حفظ في الصورة».' : 'بنجز الملف… استنى لحد ما الزرار يرجع «تحميل» ودوس تاني.');
-      return true;
+    var pr = navigator.share({files:[state.file]});
+    if(pr && pr.catch) pr.catch(function(e2){
+      if(e2 && e2.name === 'AbortError') return;
+      shareErrLine(e2);
+    });
+    return true;
+  }
+
+  function primarySave(){
+    if(state.job && !isIOS){
+      var u = fileUrl(state.job) + (fileUrl(state.job).indexOf('?')>=0?'&':'?') + 'dl=1';
+      try { var a=document.createElement('a'); a.href=u; a.rel='noopener'; document.body.appendChild(a); a.click(); a.remove(); return; }
+      catch(e){}
     }
-    return false;
+    if(state.job) showInline('دوس مطول على الفيديو تحت واختار «حفظ في الصورة».');
   }
 
   dlBtn.onclick = function(){
     if(!state.info) return;
     err('');
     if(state.ready){
-      if(saveNow()) return;                       // iOS: share sheet opens on this tap
+      primarySave(); return;
       if(!state.job) return;
       var url = fileUrl(state.job) + (fileUrl(state.job).indexOf('?')>=0?'&':'?') + 'dl=1';
       try{ var a=document.createElement('a'); a.href=url; a.rel='noopener'; document.body.appendChild(a); a.click(); a.remove(); }catch(e){}
@@ -668,7 +674,9 @@
     }
   };
 
-  $('shareBtn').onclick = function(){ saveNow(); };
+  $('shareBtn').onclick = function(){ primarySave(); };
+  var _so = $('shareOpt');
+  if(_so) _so.onclick = function(){ shareNow(); };
 
   $('againBtn').onclick = function(){
     var pv=$('preview'); try{ pv.pause(); }catch(e){} pv.removeAttribute('src'); if(pv.load) pv.load();
