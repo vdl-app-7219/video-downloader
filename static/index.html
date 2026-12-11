@@ -698,6 +698,20 @@
 
   fetchBtn.onclick = doFetch;
 
+  // ---- deep link support: /?url=<encoded video link> (iOS Shortcuts share sheet)
+  var deepUrl = '';
+  try { deepUrl = (new URLSearchParams(location.search).get('url') || '').trim(); } catch(e){}
+  var deepStarted = false;
+  function maybeAutoStart(){
+    if(deepStarted || !deepUrl) return;
+    if($('gate').classList.contains('on')) return;      // wait for the pin first
+    if(!/^https?:\/\//i.test(deepUrl)) return;
+    deepStarted = true;
+    urlEl.value = deepUrl;
+    doFetch();
+  }
+  setTimeout(maybeAutoStart, 250);
+
   renderHistory();
   fetch('/api/health').then(function(r){ return r.json(); }).then(function(h){
     if(!h.engine){ $('engineHint').textContent = 'محرّك التحميل مش متسطّب على السيرفر.'; }
