@@ -32,7 +32,7 @@ ACCESS_PIN = os.environ.get("ACCESS_PIN", "").strip()
 MAX_FILESIZE = int(float(os.environ.get("MAX_FILESIZE_MB", "300")) * 1024 * 1024)
 JOB_TIMEOUT = int(os.environ.get("JOB_TIMEOUT", "600"))
 SERVE_GRACE = int(os.environ.get("SERVE_GRACE", "180"))
-JOB_TTL = int(os.environ.get("JOB_TTL", "1800"))
+JOB_TTL = int(os.environ.get("JOB_TTL", "1200"))
 
 IS_WIN = os.name == "nt"
 
@@ -502,6 +502,24 @@ class Handler(BaseHTTPRequestHandler):
             return self._job_state(m.group(1))
         return self._json(404, {"ok": False, "error": "مش موجود"})
 
+    def do_HEAD(self):
+        path = urlparse(self.path).path
+        m = re.match(r"^/api/job/([0-9a-f]{6,})/file$", path)
+        if m and self._pin_ok():
+            with JOBS_LOCK:
+                job = JOBS.get(m.group(1))
+            if job and job["status"] == "done" and os.path.isfile(job["path"]):
+                size = os.path.getsize(job["path"])
+                self.send_response(200)
+                self.send_header("Content-Type", "video/mp4")
+                self.send_header("Content-Length", str(size))
+                self.send_header("Accept-Ranges", "bytes")
+                self.end_headers()
+                return
+        self.send_response(404)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
     def do_POST(self):
         path = urlparse(self.path).path
         if path.startswith("/api/") and not self._pin_ok():
@@ -576,6 +594,7 @@ class Handler(BaseHTTPRequestHandler):
                 "position": job_position(jid),
                 "percent": job["percent"], "speed": job["speed"], "eta": job["eta"],
                 "filename": job["filename"], "size": human_size(job["size"]),
+                "bytes": job["size"],
                 "error": job["error"], "title": job["title"],
             })
 
@@ -602,34 +621,68 @@ class Handler(BaseHTTPRequestHandler):
         p = job["path"]
         size = os.path.getsize(p)
         name = job["filename"]
-        ascii_name = re.sub(r"[^A-Za-z0-9._-]+", "_", name) or "video.mp4"
         ext = os.path.splitext(name)[1] or ".mp4"
-        if not ascii_name.lower().endswith(ext.lower()):
-            ascii_name += ext
-        disp = 'attachment; filename="%s"; filename*=UTF-8\'\'%s' % (ascii_name, quote(name))
+        ascii_name = re.sub(r"[^A-Za-z0-9._-]+", "_", os.path.splitext(name)[0]).strip("_")[:60]
+        ascii_name = (ascii_name or "video") + ext
+
+        # iOS needs "inline" to play the preview in the page, and Range requests to play/seek.
+        inline = parse_qs(urlparse(self.path).query).get("dl", ["0"])[0] != "1"
+        disp_type = "inline" if inline else "attachment"
+        disp = '%s; filename="%s"; filename*=UTF-8\'\'%s' % (disp_type, ascii_name, quote(name))
+
         ctype = "video/mp4"
-        if ext.lower() in (".mp3",):
+        if ext.lower() == ".mp3":
             ctype = "audio/mpeg"
         elif ext.lower() in (".m4a", ".aac"):
             ctype = "audio/mp4"
-        elif ext.lower() in (".webm",):
+        elif ext.lower() == ".webm":
             ctype = "video/webm"
-        self.send_response(200)
+
+        start, end, partial = 0, size - 1, False
+        rng = self.headers.get("Range") or ""
+        if rng.startswith("bytes="):
+            try:
+                spec = rng.split("=", 1)[1].split(",")[0].strip()
+                a, _, b = spec.partition("-")
+                if a:
+                    start = int(a)
+                if b:
+                    end = min(int(b), size - 1)
+                elif not a:
+                    start = 0
+                if not a and b:
+                    start = max(0, size - int(b))
+                if 0 <= start <= end < size:
+                    partial = True
+                else:
+                    start, end, partial = 0, size - 1, False
+            except Exception:
+                start, end, partial = 0, size - 1, False
+        length = end - start + 1
+
+        self.send_response(206 if partial else 200)
         self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(size))
+        self.send_header("Content-Length", str(length))
         self.send_header("Content-Disposition", disp)
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Cache-Control", "private, max-age=600")
+        if partial:
+            self.send_header("Content-Range", "bytes %d-%d/%d" % (start, end, size))
         self.end_headers()
+        if self.command == "HEAD":
+            return
         try:
             with open(p, "rb") as f:
-                while True:
-                    chunk = f.read(256 * 1024)
+                f.seek(start)
+                left = length
+                while left > 0:
+                    chunk = f.read(min(256 * 1024, left))
                     if not chunk:
                         break
                     self.wfile.write(chunk)
+                    left -= len(chunk)
         except Exception:
             pass
-        finally:
-            threading.Timer(SERVE_GRACE, lambda: shutil.rmtree(job["dir"], ignore_errors=True)).start()
 
 
 def lan_ip():

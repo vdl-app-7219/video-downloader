@@ -137,6 +137,8 @@
   #done .fname{font-size:13px;color:var(--dim);margin:0 0 14px;width:100%;max-width:100%;
     overflow:hidden;overflow-wrap:anywhere;word-break:break-word;line-height:1.6;
     display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+  .preview{width:100%;max-height:320px;border-radius:14px;margin:4px 0 14px;background:#000;display:block}
+  .savehint{font-size:11.5px;color:#7f8ca0;line-height:1.8;margin:-4px 0 14px;display:none}
   .fsize{font-size:12px;color:#7f8ca0;margin:-6px 0 14px;font-variant-numeric:tabular-nums}
   a.save{display:flex;align-items:center;justify-content:center;gap:9px;text-decoration:none;
     background:linear-gradient(135deg,var(--a1),var(--a2));color:#05131c;font-weight:800;
@@ -228,10 +230,16 @@
       <div class="okicon"><svg viewBox="0 0 24 24"><path d="M20 6L9 17l-5-5"/></svg></div>
       <p class="fname" id="fname"></p>
       <div class="fsize" id="fsize"></div>
-      <a class="save" id="saveLink" href="#">
+      <video id="preview" class="preview" controls playsinline webkit-playsinline preload="metadata"></video>
+      <button class="btn btn-primary btn-block" id="shareBtn" style="display:none">
+        <svg viewBox="0 0 24 24" style="width:19px;height:19px;stroke:currentColor;fill:none;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round"><path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M5 20h14"/></svg>
+        <span>احفظ في المعرض</span>
+      </button>
+      <a class="save" id="saveLink" href="#" style="display:none">
         <svg viewBox="0 0 24 24"><path d="M12 3v12"/><path d="M7 11l5 5 5-5"/><path d="M4 20h16"/></svg>
-        <span>احفظ الملف</span>
+        <span>تنزيل الملف</span>
       </a>
+      <div class="savehint" id="saveHint"></div>
       <button class="btn btn-ghost btn-block" id="againBtn">تحميل لينك تاني</button>
     </div>
   </div>
@@ -297,6 +305,14 @@
   }
   function fileUrl(job){
     return '/api/job/'+job+'/file' + (PIN ? ('?pin='+encodeURIComponent(PIN)) : '');
+  }
+  var isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+              (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  function canShareFiles(){
+    try {
+      if(!navigator.canShare || !navigator.share) return false;
+      return navigator.canShare({files:[new File([new Blob(["x"])], 'a.mp4', {type:'video/mp4'})]});
+    } catch(e){ return false; }
   }
 
   $('pasteBtn').onclick = function(){
@@ -393,16 +409,35 @@
       if(r.status==='done'){
         clearInterval(state.timer); state.timer=null;
         show($('progress'),false); show($('result'),false);
+        var url = fileUrl(state.job);
+        state.bytes = r.bytes || 0;
         $('fname').textContent = (r.filename||'');
         $('fsize').textContent = r.size ? ('الحجم: ' + r.size) : '';
-        $('saveLink').href = fileUrl(state.job);
+        var pv = $('preview');
+        pv.src = url;
+        show(pv,true);
+        $('saveLink').href = url + (url.indexOf('?')>=0 ? '&' : '?') + 'dl=1';
+        var shareable = canShareFiles() && (!r.bytes || r.bytes < 60*1024*1024);
+        if(shareable){
+          show($('shareBtn'),true); show($('saveLink'),false);
+          $('saveHint').textContent = 'دوس «احفظ في المعرض» → يفتح شيت المشاركة → اختار «حفظ الفيديو». ولو الشيت مش ظاهر، دوس مطولاً على الفيديو واختار «حفظ في الصور».';
+          $('saveHint').style.display='block';
+        } else {
+          show($('shareBtn'),false); show($('saveLink'),true);
+          if(isIOS){
+            $('saveHint').textContent = 'دوس مطولاً على الفيديو واختار «حفظ في الصور»، أو استخدم «تنزيل الملف».';
+            $('saveHint').style.display='block';
+          } else { $('saveHint').style.display='none'; }
+        }
         show($('done'),true);
-        try {
-          var a = document.createElement('a');
-          a.href = fileUrl(state.job);
-          a.rel = 'noopener';
-          document.body.appendChild(a); a.click(); a.remove();
-        } catch(e){}
+        // iOS refuses a download the page starts on its own (no tap), so never auto-start there
+        if(!isIOS){
+          try {
+            var a = document.createElement('a');
+            a.href = $('saveLink').href; a.rel = 'noopener';
+            document.body.appendChild(a); a.click(); a.remove();
+          } catch(e){}
+        }
       } else if(r.status==='error' || r.status==='canceled'){
         clearInterval(state.timer); state.timer=null;
         show($('progress'),false);
@@ -411,7 +446,41 @@
     }).catch(function(){});
   }
 
-  $('againBtn').onclick = function(){ reset(); urlEl.value=''; urlEl.focus(); };
+  $('shareBtn').onclick = function(){
+    if(!state.job) return;
+    var btn = this, label = btn.querySelector('span');
+    var old = label.textContent;
+    btn.disabled = true; label.textContent = 'بنجهز الفيديو…';
+    var restore = function(){ btn.disabled=false; label.textContent = old; };
+    fetch(fileUrl(state.job)).then(function(r){
+      if(!r.ok) throw new Error('http '+r.status);
+      return r.blob();
+    }).then(function(blob){
+      var name = ($('fname').textContent || 'video.mp4').replace(/[\\/:*?"<>|]/g,'_');
+      var file = new File([blob], name, {type: blob.type || 'video/mp4'});
+      if(navigator.canShare && navigator.canShare({files:[file]})){
+        return navigator.share({files:[file]}).then(function(){ restore(); }).catch(function(err){
+          restore();
+          if(err && err.name === 'AbortError') return;
+          show($('saveLink'),true);
+          $('saveHint').textContent = 'شيت المشاركة مش فتح. استخدم «تنزيل الملف» أو دوس مطولاً على الفيديو واختار «حفظ في الصور».';
+          $('saveHint').style.display='block';
+        });
+      }
+      restore(); show($('saveLink'),true);
+      $('saveHint').textContent = 'المتصفح ده مش بيدعم الحفظ المباشر في المعرض. استخدم «تنزيل الملف».';
+      $('saveHint').style.display='block';
+    }).catch(function(){
+      restore(); show($('saveLink'),true);
+      $('saveHint').textContent = 'مش قادر أجهّز الفيديو للحفظ. استخدم «تنزيل الملف».';
+      $('saveHint').style.display='block';
+    });
+  };
+
+  $('againBtn').onclick = function(){
+    var pv=$('preview'); try{ pv.pause(); }catch(e){} pv.removeAttribute('src'); pv.load && pv.load();
+    reset(); urlEl.value=''; urlEl.focus();
+  };
   fetchBtn.onclick = doFetch;
 
   function pinSubmit(){
