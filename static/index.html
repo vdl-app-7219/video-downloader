@@ -137,6 +137,7 @@
   #done .fname{font-size:13px;color:var(--dim);margin:0 0 14px;width:100%;max-width:100%;
     overflow:hidden;overflow-wrap:anywhere;word-break:break-word;line-height:1.6;
     display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+  .savebig{min-height:60px;font-size:17px;font-weight:800;margin-bottom:12px}
   .preview{width:100%;max-height:320px;border-radius:14px;margin:4px 0 14px;background:#000;display:block}
   .savehint{font-size:11.5px;color:#7f8ca0;line-height:1.8;margin:-4px 0 14px;display:none}
   .fsize{font-size:12px;color:#7f8ca0;margin:-6px 0 14px;font-variant-numeric:tabular-nums}
@@ -145,6 +146,7 @@
     border-radius:14px;min-height:54px;font-size:16px;box-shadow:0 10px 26px rgba(58,160,255,.26)}
   a.save svg{width:19px;height:19px;stroke:currentColor;fill:none;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
 
+  .prep{display:none;text-align:center;font-size:11.5px;color:#7f8ca0;margin-top:10px;font-variant-numeric:tabular-nums}
   .err{display:none;margin-top:14px;background:rgba(255,107,107,.1);border:1px solid rgba(255,107,107,.32);
     color:#ffc9c9;border-radius:13px;padding:12px 14px;font-size:13px;line-height:1.65}
   .hint{margin-top:16px;text-align:center;font-size:11.5px;color:#5f6b80;line-height:1.8}
@@ -213,6 +215,7 @@
       </div>
       <div class="qtitle">اختار الجودة</div>
       <div class="qualities" id="qualities"></div>
+      <div class="prep" id="prep"></div>
       <button class="btn btn-primary btn-block" id="dlBtn">
         <span class="spinner"></span><span class="lbl">تحميل</span>
       </button>
@@ -227,19 +230,18 @@
     </div>
 
     <div id="done">
-      <div class="okicon"><svg viewBox="0 0 24 24"><path d="M20 6L9 17l-5-5"/></svg></div>
-      <p class="fname" id="fname"></p>
-      <div class="fsize" id="fsize"></div>
-      <video id="preview" class="preview" controls playsinline webkit-playsinline preload="metadata"></video>
-      <button class="btn btn-primary btn-block" id="shareBtn" style="display:none">
-        <svg viewBox="0 0 24 24" style="width:19px;height:19px;stroke:currentColor;fill:none;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round"><path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M5 20h14"/></svg>
+      <button class="btn btn-primary btn-block savebig" id="shareBtn" style="display:none">
+        <svg viewBox="0 0 24 24" style="width:21px;height:21px;stroke:currentColor;fill:none;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round"><path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M5 20h14"/></svg>
         <span>احفظ في المعرض</span>
       </button>
-      <a class="save" id="saveLink" href="#" style="display:none">
+      <a class="save savebig" id="saveLink" href="#" style="display:none">
         <svg viewBox="0 0 24 24"><path d="M12 3v12"/><path d="M7 11l5 5 5-5"/><path d="M4 20h16"/></svg>
         <span>تنزيل الملف</span>
       </a>
       <div class="savehint" id="saveHint"></div>
+      <video id="preview" class="preview" controls playsinline webkit-playsinline preload="metadata"></video>
+      <p class="fname" id="fname"></p>
+      <div class="fsize" id="fsize"></div>
       <button class="btn btn-ghost btn-block" id="againBtn">تحميل لينك تاني</button>
     </div>
   </div>
@@ -270,7 +272,8 @@
 (function(){
   var $ = function(id){ return document.getElementById(id); };
   var urlEl=$('url'), fetchBtn=$('fetchBtn'), dlBtn=$('dlBtn');
-  var state = { info:null, quality:'best', job:null, timer:null };
+  var state = { info:null, quality:'best', job:null, timer:null, file:null,
+                bytes:0, ready:false, showProgress:false };
 
   function show(el,v){ el.style.display = v ? 'block' : 'none'; }
   function err(msg){ var e=$('err'); e.textContent=msg; show(e,!!msg); }
@@ -279,19 +282,10 @@
   var PIN = '';
   try { PIN = localStorage.getItem('vdl_pin') || ''; } catch(e){}
 
-  function gate(on){
-    $('gate').classList.toggle('on', !!on);
-    if(on){ setTimeout(function(){ $('pinInput').focus(); }, 120); }
-  }
-  function needPin(){
-    try { localStorage.removeItem('vdl_pin'); } catch(e){}
-    PIN=''; gate(true);
-  }
-  function hdr(extra){
-    var h = extra || {};
-    if(PIN) h['X-Pin'] = PIN;
-    return h;
-  }
+  function gate(on){ $('gate').classList.toggle('on', !!on); if(on){ setTimeout(function(){ $('pinInput').focus(); },120); } }
+  function needPin(){ try{ localStorage.removeItem('vdl_pin'); }catch(e){} PIN=''; gate(true); }
+  function hdr(extra){ var h = extra || {}; if(PIN) h['X-Pin'] = PIN; return h; }
+
   function post(path, data){
     return fetch(path,{method:'POST',headers:hdr({'Content-Type':'application/json'}),
       body:JSON.stringify(data||{})}).then(function(r){
@@ -303,9 +297,8 @@
       return r.json().then(function(j){ if(r.status===401 && j.need_pin){ needPin(); } return j; });
     });
   }
-  function fileUrl(job){
-    return '/api/job/'+job+'/file' + (PIN ? ('?pin='+encodeURIComponent(PIN)) : '');
-  }
+  function fileUrl(job){ return '/api/job/'+job+'/file' + (PIN ? ('?pin='+encodeURIComponent(PIN)) : ''); }
+
   var isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
               (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   function canShareFiles(){
@@ -314,24 +307,27 @@
       return navigator.canShare({files:[new File([new Blob(["x"])], 'a.mp4', {type:'video/mp4'})]});
     } catch(e){ return false; }
   }
+  function shareOk(){ return canShareFiles(); }
 
   $('pasteBtn').onclick = function(){
     if(!navigator.clipboard || !navigator.clipboard.readText){ urlEl.focus(); return; }
     navigator.clipboard.readText().then(function(t){ if(t){ urlEl.value=t.trim(); doFetch(); } })
       .catch(function(){ urlEl.focus(); });
   };
-
   urlEl.addEventListener('keydown', function(e){ if(e.key==='Enter'){ e.preventDefault(); doFetch(); } });
 
-  function reset(){ err(''); show($('result'),false); show($('progress'),false);
-    show($('done'),false); state.info=null; state.job=null;
-    if(state.timer){ clearInterval(state.timer); state.timer=null; } }
+  function reset(){
+    err(''); show($('result'),false); show($('progress'),false); show($('done'),false); show($('prep'),false);
+    state.info=null; state.job=null; state.file=null; state.ready=false; state.showProgress=false;
+    if(state.timer){ clearInterval(state.timer); state.timer=null; }
+  }
 
+  // ---- step 1: read the link, list qualities, and warm up the best one in the background
   function doFetch(){
     var u = urlEl.value.trim();
     if(!u){ err('حط لينك الأول.'); urlEl.focus(); return; }
     if(!/^https?:\/\//i.test(u)){ err('اللينك لازم يبدأ بـ http أو https'); return; }
-    reset(); err(''); busy(fetchBtn,true);
+    reset(); busy(fetchBtn,true);
     post('/api/info',{url:u}).then(function(r){
       busy(fetchBtn,false);
       if(!r.ok){ err(r.error || 'حصل خطأ.'); return; }
@@ -361,143 +357,177 @@
       var d = document.createElement('div');
       d.className = 'q' + (o.key===state.quality ? ' sel':'');
       d.dataset.key = o.key;
-      var label = o.label, sub = o.size || o.note || '';
-      d.innerHTML = '<div class="txt"><b>'+label+'</b></div>'+(sub?'<span class="sz">'+sub+'</span>':'')+'<div class="dot"></div>';
+      var sub = o.size || o.note || '';
+      d.innerHTML = '<div class="txt"><b>'+o.label+'</b></div>'+(sub?'<span class="sz">'+sub+'</span>':'')+'<div class="dot"></div>';
       d.onclick = function(){
+        if(state.quality === o.key) return;
         state.quality = o.key;
         [].forEach.call(box.children, function(c){ c.classList.toggle('sel', c===d); });
+        startJob(info.url, o.key, true);   // warm the chosen quality right away
       };
       box.appendChild(d);
     });
     show($('result'),true);
+    show($('progress'),false); show($('done'),false);
     $('result').scrollIntoView({behavior:'smooth', block:'nearest'});
+    startJob(info.url, state.quality, true);   // prefetch the default quality in the background
   }
 
-  dlBtn.onclick = function(){
-    if(!state.info) return;
-    err(''); busy(dlBtn,true);
-    post('/api/download',{url:state.info.url, quality:state.quality, title:state.info.title})
-    .then(function(r){
-      busy(dlBtn,false);
-      if(!r.ok){ err(r.error || 'مش قادر أبدأ التحميل.'); return; }
+  // ---- step 2: the job (silent = background prefetch, no progress screen)
+  function startJob(u, q, silent){
+    if(state.job){ get('/api/job/'+state.job).catch(function(){}); cancelJob(state.job); }
+    state.file = null; state.ready = false; state.bytes = 0;
+    state.showProgress = !silent;
+    if(silent){ $('prep').textContent = 'بنجهّز الملف…'; show($('prep'),true); }
+    post('/api/download',{url:u, quality:q}).then(function(r){
+      if(!r.ok){
+        show($('prep'),false);
+        if(state.showProgress) err(r.error || 'مش قادر أبدأ التحميل.');
+        return;
+      }
       state.job = r.job;
-      show($('progress'),true);
-      $('fill').style.width='0%'; $('ppct').textContent='0%';
+      if(state.showProgress){
+        show($('progress'),true);
+        $('fill').style.width='0%'; $('ppct').textContent='0%';
+        $('pstatus').textContent='جاري التحميل…'; $('pspeed').textContent='';
+      }
+      if(state.timer) clearInterval(state.timer);
       poll();
       state.timer = setInterval(poll, 800);
-    }).catch(function(){ busy(dlBtn,false); err('مش قادر أبدأ التحميل.'); });
-  };
+    }).catch(function(){
+      show($('prep'),false);
+      if(state.showProgress) err('مش قادر أبدأ التحميل.');
+    });
+  }
+
+  function cancelJob(jid){
+    try {
+      fetch('/api/job/'+jid+'/cancel',{method:'POST',headers:hdr({'Content-Type':'application/json'}),body:'{}'});
+    } catch(e){}
+  }
 
   function poll(){
     if(!state.job) return;
     get('/api/job/'+state.job).then(function(r){
-      if(!r.ok){ clearInterval(state.timer); err(r.error||'حصل خطأ في التحميل.'); show($('progress'),false); return; }
+      if(!r.ok){ if(state.timer){ clearInterval(state.timer); state.timer=null; } return; }
       var p = Math.max(0, Math.min(100, r.percent||0));
-      $('fill').style.width = p + '%';
-      if(r.status!=='queued'){
-        $('ppct').textContent = (p>=99 && r.status!=='done' ? '99%' : Math.round(p)+'%');
-      }
-      if(r.status==='queued'){
-        var pos = r.position || 0;
-        $('pstatus').textContent = pos ? ('انت في الدور، رقم ' + pos) : 'انت في الدور…';
-        $('fill').style.width = '0%'; $('ppct').textContent = '—';
-      }
-      else if(r.status==='merging'){ $('pstatus').textContent='بيدمج الصوت مع الصورة…'; }
-      else if(r.status==='done'){ $('pstatus').textContent='خلص'; }
-      else { $('pstatus').textContent = 'جاري التحميل…'; }
-      $('pspeed').textContent = r.speed ? ('· ' + r.speed) : '';
-      if(r.status==='done'){
-        clearInterval(state.timer); state.timer=null;
-        show($('progress'),false); show($('result'),false);
-        var url = fileUrl(state.job);
-        state.bytes = r.bytes || 0;
-        $('fname').textContent = (r.filename||'');
-        $('fsize').textContent = r.size ? ('الحجم: ' + r.size) : '';
-        var pv = $('preview');
-        pv.src = url;
-        show(pv,true);
-        $('saveLink').href = url + (url.indexOf('?')>=0 ? '&' : '?') + 'dl=1';
-        var shareable = canShareFiles() && (!r.bytes || r.bytes < 60*1024*1024);
-        state.file = null;
-        if(shareable){
-          // iOS only allows navigator.share() inside the tap, so get the bytes ready now
-          fetch(url).then(function(r){ return r.blob(); }).then(function(b){
-            var nm = ($('fname').textContent || 'video.mp4').replace(/[\\/:*?"<>|]/g, '_');
-            state.file = new File([b], nm, {type: b.type || 'video/mp4'});
-          }).catch(function(){});
-          show($('shareBtn'),true); show($('saveLink'),false);
-          $('saveHint').textContent = 'دوس «احفظ في المعرض» → يفتح شيت المشاركة → اختار «حفظ الفيديو». ولو الشيت مش ظاهر، دوس مطولاً على الفيديو واختار «حفظ في الصور».';
-          $('saveHint').style.display='block';
-        } else {
-          show($('shareBtn'),false); show($('saveLink'),true);
-          if(isIOS){
-            $('saveHint').textContent = 'دوس مطولاً على الفيديو واختار «حفظ في الصور»، أو استخدم «تنزيل الملف».';
-            $('saveHint').style.display='block';
-          } else { $('saveHint').style.display='none'; }
+      if(state.showProgress){
+        $('fill').style.width = p + '%';
+        if(r.status!=='queued') $('ppct').textContent = (p>=99 && r.status!=='done' ? '99%' : Math.round(p)+'%');
+        if(r.status==='queued'){
+          var pos = r.position || 0;
+          $('pstatus').textContent = pos ? ('انت في الدور، رقم ' + pos) : 'انت في الدور…';
+          $('fill').style.width = '0%'; $('ppct').textContent = '—';
         }
-        show($('done'),true);
-        // iOS refuses a download the page starts on its own (no tap), so never auto-start there
-        if(!isIOS){
-          try {
-            var a = document.createElement('a');
-            a.href = $('saveLink').href; a.rel = 'noopener';
-            document.body.appendChild(a); a.click(); a.remove();
-          } catch(e){}
+        else if(r.status==='merging'){ $('pstatus').textContent='بيدمج الصوت مع الصورة…'; }
+        else if(r.status==='done'){ $('pstatus').textContent='خلص'; }
+        else { $('pstatus').textContent='جاري التحميل…'; }
+        $('pspeed').textContent = r.speed ? ('· ' + r.speed) : '';
+      } else if(r.status!=='done'){
+        $('prep').textContent = (r.status==='queued' ? 'في الدور… ' : 'بنجهّز الملف… ') + (r.status==='queued'?'':(Math.round(p)+'%'));
+        show($('prep'),true);
+      }
+
+      if(r.status==='done'){
+        if(state.timer){ clearInterval(state.timer); state.timer=null; }
+        state.ready = true; state.bytes = r.bytes || 0;
+        show($('prep'),false);
+        var url = fileUrl(state.job);
+        prefetch(url, r.filename);
+        if(state.showProgress){ renderDone(r, url); }
+        else {
+          dlBtn.querySelector('.lbl').textContent = shareOk() ? 'احفظ في المعرض' : 'تنزيل الملف';
         }
       } else if(r.status==='error' || r.status==='canceled'){
-        clearInterval(state.timer); state.timer=null;
-        show($('progress'),false);
-        err(r.error || 'التحميل اتلغى.');
+        if(state.timer){ clearInterval(state.timer); state.timer=null; }
+        state.job = null; state.ready = false; show($('prep'),false);
+        if(state.showProgress){ show($('progress'),false); err(r.error || 'التحميل اتلغى.'); }
       }
     }).catch(function(){});
   }
 
-  $('shareBtn').onclick = function(){
-    if(!state.job) return;
-    var btn = this, label = btn.querySelector('span');
-    var old = label.textContent;
-    // synchronous path first: iOS drops share() that happens after an await
-    if(state.file && navigator.canShare && navigator.canShare({files:[state.file]})){
-      navigator.share({files:[state.file]}).catch(function(err){
-        if(err && err.name === 'AbortError') return;
+  function prefetch(url, filename){
+    if(state.file || (state.bytes && state.bytes > 60*1024*1024)) return;
+    fetch(url).then(function(r){ return r.blob(); }).then(function(b){
+      var nm = (filename || $('fname').textContent || 'video.mp4').replace(/[\\/:*?"<>|]/g, '_');
+      state.file = new File([b], nm, {type: b.type || 'video/mp4'});
+    }).catch(function(){});
+  }
+
+  function renderDone(r, url){
+    show($('progress'),false); show($('result'),false);
+    $('fname').textContent = (r.filename||'');
+    $('fsize').textContent = r.size ? ('الحجم: ' + r.size) : '';
+    var pv = $('preview'); pv.src = url; show(pv,true);
+    $('saveLink').href = url + (url.indexOf('?')>=0 ? '&' : '?') + 'dl=1';
+    if(shareOk() && (!r.bytes || r.bytes < 60*1024*1024)){
+      show($('shareBtn'),true); show($('saveLink'),false);
+      $('saveHint').textContent = 'دوس «احفظ في المعرض» → يفتح شيت المشاركة → اختار «حفظ الفيديو». ولو الشيت مش ظاهر، دوس مطولاً على الفيديو واختار «حفظ في الصور».';
+      $('saveHint').style.display='block';
+    } else {
+      show($('shareBtn'),false); show($('saveLink'),true);
+      if(isIOS){
+        $('saveHint').textContent = 'دوس مطولاً على الفيديو واختار «حفظ في الصور»، أو استخدم «تنزيل الملف».';
+        $('saveHint').style.display='block';
+      } else { $('saveHint').style.display='none'; }
+    }
+    show($('done'),true);
+    if(!isIOS){ try{ var a=document.createElement('a'); a.href=$('saveLink').href; a.rel='noopener'; document.body.appendChild(a); a.click(); a.remove(); }catch(e){} }
+  }
+
+  // ---- save action: called straight from the tap, no await before share()
+  function saveNow(){
+    var url = state.job ? fileUrl(state.job) : '';
+    if(shareOk() && state.file && navigator.canShare({files:[state.file]})){
+      navigator.share({files:[state.file]}).catch(function(e2){
+        if(e2 && e2.name === 'AbortError') return;
         show($('saveLink'),true);
         $('saveHint').textContent = 'شيت المشاركة مش فتح. استخدم «تنزيل الملف» أو دوس مطولاً على الفيديو واختار «حفظ في الصور».';
         $('saveHint').style.display='block';
       });
+      return true;
+    }
+    return false;
+  }
+
+  dlBtn.onclick = function(){
+    if(!state.info) return;
+    err('');
+    if(state.ready){
+      if(saveNow()) return;                       // iOS: share sheet opens on this tap
+      if(!state.job) return;
+      var url = fileUrl(state.job) + (fileUrl(state.job).indexOf('?')>=0?'&':'?') + 'dl=1';
+      try{ var a=document.createElement('a'); a.href=url; a.rel='noopener'; document.body.appendChild(a); a.click(); a.remove(); }catch(e){}
       return;
     }
-    btn.disabled = true; label.textContent = 'بنجهز الفيديو…';
-    var restore = function(){ btn.disabled=false; label.textContent = old; };
-    fetch(fileUrl(state.job)).then(function(r){
-      if(!r.ok) throw new Error('http '+r.status);
-      return r.blob();
-    }).then(function(blob){
-      var name = ($('fname').textContent || 'video.mp4').replace(/[\\/:*?"<>|]/g,'_');
-      var file = new File([blob], name, {type: blob.type || 'video/mp4'});
-      if(navigator.canShare && navigator.canShare({files:[file]})){
-        return navigator.share({files:[file]}).then(function(){ restore(); }).catch(function(err){
-          restore();
-          if(err && err.name === 'AbortError') return;
-          show($('saveLink'),true);
-          $('saveHint').textContent = 'شيت المشاركة مش فتح. استخدم «تنزيل الملف» أو دوس مطولاً على الفيديو واختار «حفظ في الصور».';
-          $('saveHint').style.display='block';
-        });
-      }
-      restore(); show($('saveLink'),true);
-      $('saveHint').textContent = 'المتصفح ده مش بيدعم الحفظ المباشر في المعرض. استخدم «تنزيل الملف».';
-      $('saveHint').style.display='block';
-    }).catch(function(){
-      restore(); show($('saveLink'),true);
-      $('saveHint').textContent = 'مش قادر أجهّز الفيديو للحفظ. استخدم «تنزيل الملف».';
-      $('saveHint').style.display='block';
-    });
+    // not ready yet: show the real progress and finish when it lands
+    if(state.job){
+      state.showProgress = true;
+      show($('progress'),true);
+      if(!state.timer) state.timer = setInterval(poll, 800);
+      poll();
+    } else {
+      startJob(state.info.url, state.quality, false);
+    }
   };
 
+  $('shareBtn').onclick = function(){ saveNow(); };
+
   $('againBtn').onclick = function(){
-    var pv=$('preview'); try{ pv.pause(); }catch(e){} pv.removeAttribute('src'); pv.load && pv.load();
+    var pv=$('preview'); try{ pv.pause(); }catch(e){} pv.removeAttribute('src'); if(pv.load) pv.load();
     reset(); urlEl.value=''; urlEl.focus();
   };
+
   fetchBtn.onclick = doFetch;
+
+  fetch('/api/health').then(function(r){ return r.json(); }).then(function(h){
+    if(!h.engine){ $('engineHint').textContent = 'محرّك التحميل مش متسطّب على السيرفر.'; }
+    if(h.pin && !PIN){ gate(true); }
+    else if(h.pin && PIN){
+      fetch('/api/pincheck',{method:'POST',headers:hdr({'Content-Type':'application/json'}),body:'{}'})
+        .then(function(r){ if(r.status===401){ needPin(); } }).catch(function(){});
+    }
+  }).catch(function(){});
 
   function pinSubmit(){
     var v = ($('pinInput').value||'').trim();
@@ -512,15 +542,6 @@
   }
   $('pinBtn').onclick = pinSubmit;
   $('pinInput').addEventListener('keydown', function(e){ if(e.key==='Enter'){ e.preventDefault(); pinSubmit(); } });
-
-  fetch('/api/health').then(function(r){ return r.json(); }).then(function(h){
-    if(!h.engine){ $('engineHint').textContent = 'محرّك التحميل مش متسطّب على السيرفر.'; }
-    if(h.pin && !PIN){ gate(true); }
-    else if(h.pin && PIN){
-      fetch('/api/pincheck',{method:'POST',headers:{'Content-Type':'application/json','X-Pin':PIN},body:'{}'})
-        .then(function(r){ if(r.status===401){ needPin(); } }).catch(function(){});
-    }
-  }).catch(function(){});
 })();
 </script>
 </body>
