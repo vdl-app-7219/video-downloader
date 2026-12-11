@@ -418,7 +418,13 @@
         show(pv,true);
         $('saveLink').href = url + (url.indexOf('?')>=0 ? '&' : '?') + 'dl=1';
         var shareable = canShareFiles() && (!r.bytes || r.bytes < 60*1024*1024);
+        state.file = null;
         if(shareable){
+          // iOS only allows navigator.share() inside the tap, so get the bytes ready now
+          fetch(url).then(function(r){ return r.blob(); }).then(function(b){
+            var nm = ($('fname').textContent || 'video.mp4').replace(/[\\/:*?"<>|]/g, '_');
+            state.file = new File([b], nm, {type: b.type || 'video/mp4'});
+          }).catch(function(){});
           show($('shareBtn'),true); show($('saveLink'),false);
           $('saveHint').textContent = 'دوس «احفظ في المعرض» → يفتح شيت المشاركة → اختار «حفظ الفيديو». ولو الشيت مش ظاهر، دوس مطولاً على الفيديو واختار «حفظ في الصور».';
           $('saveHint').style.display='block';
@@ -450,6 +456,16 @@
     if(!state.job) return;
     var btn = this, label = btn.querySelector('span');
     var old = label.textContent;
+    // synchronous path first: iOS drops share() that happens after an await
+    if(state.file && navigator.canShare && navigator.canShare({files:[state.file]})){
+      navigator.share({files:[state.file]}).catch(function(err){
+        if(err && err.name === 'AbortError') return;
+        show($('saveLink'),true);
+        $('saveHint').textContent = 'شيت المشاركة مش فتح. استخدم «تنزيل الملف» أو دوس مطولاً على الفيديو واختار «حفظ في الصور».';
+        $('saveHint').style.display='block';
+      });
+      return;
+    }
     btn.disabled = true; label.textContent = 'بنجهز الفيديو…';
     var restore = function(){ btn.disabled=false; label.textContent = old; };
     fetch(fileUrl(state.job)).then(function(r){
