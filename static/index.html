@@ -503,11 +503,33 @@
   }
 
   function prefetch(url, filename){
-    if(state.file || (state.bytes && state.bytes > 60*1024*1024)) return;
-    fetch(url).then(function(r){ return r.blob(); }).then(function(b){
-      var nm = (filename || $('fname').textContent || 'video.mp4').replace(/[\\/:*?"<>|]/g, '_');
-      state.file = new File([b], nm, {type: b.type || 'video/mp4'});
-    }).catch(function(){});
+    if(state.file || state.fileLoading || (state.bytes && state.bytes > 60*1024*1024)) return;
+    state.fileLoading = true;
+    fetch(url).then(function(r){
+      if(!r.ok) throw new Error('http ' + r.status);
+      var ct = r.headers.get('content-type') || '';
+      return r.blob().then(function(b){ return {b:b, ct:ct}; });
+    }).then(function(o){
+      var b = o.b || {};
+      var nm = (filename || $('fname').textContent || 'video.mp4').replace(/[\\/:*?"<>|]/g, '_').trim();
+      if(!/\.(mp4|mov|m4v)$/i.test(nm)) nm = (nm || 'video') + '.mp4';
+      var t = (b.type && /^video\//i.test(b.type)) ? b.type : (/^video\//i.test(o.ct) ? o.ct.split(';')[0] : 'video/mp4');
+      if(b.size > 0) state.file = new File([b], nm, {type: t});
+    }).catch(function(){ state.file = null; })
+      .then(function(){ state.fileLoading = false; });
+  }
+
+  // iOS: show the video inline (big, centred) with a clear long-press instruction.
+  function showInline(msg){
+    show($('done'), true);
+    var pv = $('preview');
+    if(state.job) pv.src = fileUrl(state.job);
+    pv.setAttribute('controls',''); pv.setAttribute('playsinline','');
+    show(pv, true);
+    $('saveHint').textContent = msg;
+    $('saveHint').style.display = 'block';
+    show($('shareBtn'), true);
+    try { pv.scrollIntoView({behavior:'smooth', block:'center'}); } catch(e){}
   }
 
   function renderDone(r, url){
@@ -547,11 +569,14 @@
       $('saveHint').textContent = 'دوس «احفظ في المعرض» → يفتح شيت المشاركة → اختار «حفظ الفيديو». ولو الشيت مش ظاهر، دوس مطولاً على الفيديو واختار «حفظ في الصور».';
       $('saveHint').style.display='block';
     } else {
-      show($('shareBtn'),false); show($('saveLink'),true);
       if(isIOS){
-        $('saveHint').textContent = 'دوس مطولاً على الفيديو واختار «حفظ في الصور»، أو استخدم «تنزيل الملف».';
+        show($('shareBtn'),true); show($('saveLink'),false);
+        $('saveHint').textContent = 'دوس «احفظ في المعرض» → شيت المشاركة → «حفظ الفيديو». ولو الشيت مش ظاهر، دوس مطول على الفيديو واختار «حفظ في الصور».';
         $('saveHint').style.display='block';
-      } else { $('saveHint').style.display='none'; }
+      } else {
+        show($('shareBtn'),false); show($('saveLink'),true);
+        $('saveHint').style.display='none';
+      }
     }
     show($('done'),true);
     if(!isIOS){ try{ var a=document.createElement('a'); a.href=$('saveLink').href; a.rel='noopener'; document.body.appendChild(a); a.click(); a.remove(); }catch(e){} }
@@ -559,14 +584,19 @@
 
   // ---- save action: called straight from the tap, no await before share()
   function saveNow(){
-    var url = state.job ? fileUrl(state.job) : '';
-    if(shareOk() && state.file && navigator.canShare({files:[state.file]})){
+    if(shareOk() && state.file && navigator.canShare && navigator.canShare({files:[state.file]})){
       navigator.share({files:[state.file]}).catch(function(e2){
         if(e2 && e2.name === 'AbortError') return;
-        show($('saveLink'),true);
-        $('saveHint').textContent = 'شيت المشاركة مش فتح. استخدم «تنزيل الملف» أو دوس مطولاً على الفيديو واختار «حفظ في الصور».';
-        $('saveHint').style.display='block';
+        showInline('شيت المشاركة مش فتح. دوس مطول على الفيديو تحت واختار «حفظ في الصور».');
       });
+      return true;
+    }
+    if(isIOS){
+      if(!state.file){
+        showInline('بنجهّز الملف… ثانية واحدة، وبعد كده دوس «احفظ في المعرض» تاني. ولو لسه، دوس مطول على الفيديو واختار «حفظ في الصور».');
+      } else {
+        showInline('دوس مطول على الفيديو واختار «حفظ في الصور».');
+      }
       return true;
     }
     return false;
