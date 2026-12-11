@@ -1,0 +1,20 @@
+# Keeps the Render free web service awake so the first visit does not wait
+# through Render's "service waking up" screen (free instances sleep after 15 min).
+name: keepalive
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: ping the app health endpoint
+        run: |
+          for i in 1 2 3; do
+            code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 60 https://video-downloader-4mbk.onrender.com/api/health) && \
+            echo "attempt $i -> $code" && [ "$code" = "200" ] && exit 0
+            sleep 20
+          done
+          echo "health endpoint did not answer 200"; exit 1
