@@ -505,16 +505,25 @@
   function prefetch(url, filename){
     if(state.file || state.fileLoading || (state.bytes && state.bytes > 60*1024*1024)) return;
     state.fileLoading = true;
-    fetch(url).then(function(r){
+    fetch(url, {credentials:'same-origin'}).then(function(r){
       if(!r.ok) throw new Error('http ' + r.status);
-      var ct = r.headers.get('content-type') || '';
+      var ct = (r.headers.get('content-type') || '').toLowerCase();
+      if(ct.indexOf('text/') === 0 || ct.indexOf('json') >= 0) throw new Error('not a media response');
       return r.blob().then(function(b){ return {b:b, ct:ct}; });
     }).then(function(o){
-      var b = o.b || {};
-      var nm = (filename || $('fname').textContent || 'video.mp4').replace(/[\\/:*?"<>|]/g, '_').trim();
-      if(!/\.(mp4|mov|m4v)$/i.test(nm)) nm = (nm || 'video') + '.mp4';
-      var t = (b.type && /^video\//i.test(b.type)) ? b.type : (/^video\//i.test(o.ct) ? o.ct.split(';')[0] : 'video/mp4');
-      if(b.size > 0) state.file = new File([b], nm, {type: t});
+      var b = o.b;
+      if(!b || !b.size) throw new Error('empty body');
+      return b.slice(0, 12).arrayBuffer().then(function(head){
+        var h = new Uint8Array(head);
+        var tag = String.fromCharCode(h[4]||0, h[5]||0, h[6]||0, h[7]||0);
+        var isMp4 = (tag === 'ftyp' || tag === 'moov' || tag === 'mdat' || tag === 'wide' || tag === 'free');
+        var looksVideo = isMp4 || /^video\//i.test(b.type || '') || /^video\//i.test(o.ct || '');
+        if(!looksVideo) throw new Error('blob is not a video');
+        var nm = (filename || $('fname').textContent || 'video.mp4').replace(/[\\/:*?"<>|]/g, '_').trim();
+        if(!/\.(mp4|mov|m4v)$/i.test(nm)) nm = (nm || 'video') + '.mp4';
+        var t = /^video\//i.test(b.type || '') ? b.type : (/^video\//i.test(o.ct || '') ? o.ct.split(';')[0] : 'video/mp4');
+        state.file = new File([b], nm, {type: t});
+      });
     }).catch(function(){ state.file = null; })
       .then(function(){ state.fileLoading = false; });
   }
