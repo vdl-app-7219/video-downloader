@@ -524,7 +524,7 @@
         var t = /^video\//i.test(b.type || '') ? b.type : (/^video\//i.test(o.ct || '') ? o.ct.split(';')[0] : 'video/mp4');
         state.file = new File([b], nm, {type: t});
       });
-    }).catch(function(){ state.file = null; })
+    }).catch(function(){ state.file = null; state.fileFailed = true; })
       .then(function(){ state.fileLoading = false; });
   }
 
@@ -603,7 +603,11 @@
     }
     if(isIOS){
       if(!state.file){
-        showInline('بنجهّز الملف… ثانية واحدة، وبعد كده دوس «احفظ في المعرض» تاني. ولو لسه، دوس مطول على الفيديو واختار «حفظ في الصور».');
+        if(state.fileFailed){
+          showInline('مش قادر أجهّز الملف للمشاركة. دوس مطول على الفيديو تحت واختار «حفظ في الصور».');
+        } else {
+          showInline('بنجهّز الملف… ثانية واحدة، وبعد كده دوس «احفظ في المعرض» تاني. ولو لسه، دوس مطول على الفيديو واختار «حفظ في الصور».');
+        }
       } else {
         showInline('دوس مطول على الفيديو واختار «حفظ في الصور».');
       }
